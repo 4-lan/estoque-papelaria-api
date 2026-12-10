@@ -1,0 +1,2 @@
+ALTER TABLE tb_usuarios
+    ADD COLUMN IF NOT EXISTS versao_token BIGINT NOT NULL DEFAULT 0;

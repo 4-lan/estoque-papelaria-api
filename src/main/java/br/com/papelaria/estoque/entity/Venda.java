@@ -1,0 +1,54 @@
+package br.com.papelaria.estoque.entity;
+
+import br.com.papelaria.estoque.entity.enums.StatusVenda;
+import jakarta.persistence.*;
+import lombok.*;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "tb_vendas")
+@Getter
+@Setter
+@AllArgsConstructor
+@NoArgsConstructor
+@Builder
+public class Venda {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "usuario_id", nullable = false)
+    private Usuario usuario;
+
+    @Column(nullable = false)
+    private LocalDateTime dataHora;
+
+    @Column(nullable = false, precision = 12, scale = 2)
+    private BigDecimal valorSubtotal;
+
+    @Column(nullable = false, precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal desconto = BigDecimal.ZERO;
+
+    @Column(nullable = false, precision = 12, scale = 2)
+    private BigDecimal valorTotal;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    @Builder.Default
+    private StatusVenda status = StatusVenda.CONCLUIDA;
+
+    @OneToMany(mappedBy = "venda", cascade = CascadeType.ALL)
+    @Builder.Default
+    private List<ItemVenda> itens = new ArrayList<>();
+
+    @OneToMany(mappedBy = "venda", cascade = CascadeType.ALL)
+    @Builder.Default
+    private List<PagamentoVenda> pagamentos = new ArrayList<>();
+}
