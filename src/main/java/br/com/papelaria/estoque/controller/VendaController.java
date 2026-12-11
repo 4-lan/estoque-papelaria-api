@@ -1,6 +1,7 @@
 package br.com.papelaria.estoque.controller;
 
 
+import br.com.papelaria.estoque.dto.request.CancelamentoVendaRequestDto;
 import br.com.papelaria.estoque.dto.request.VendaRequestDto;
 import br.com.papelaria.estoque.dto.response.VendaResponseDto;
 import br.com.papelaria.estoque.service.VendaService;
@@ -91,6 +92,17 @@ public class VendaController {
     ) {
         return ResponseEntity.ok(
                 vendaService.listarVendasPorUsuario(usuarioId, pageable)
+        );
+    }
+
+    @PatchMapping("/{id}/cancelar")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<VendaResponseDto> cancelarVenda(
+            @PathVariable Long id,
+            @RequestBody @Valid CancelamentoVendaRequestDto dto) {
+
+        return ResponseEntity.ok(
+                vendaService.cancelarVenda(id, dto)
         );
     }
 }

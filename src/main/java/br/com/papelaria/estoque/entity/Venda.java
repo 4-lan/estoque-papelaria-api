@@ -51,6 +51,16 @@ public class Venda {
     @Builder.Default
     private StatusVenda status = StatusVenda.CONCLUIDA;
 
+    @Column(name = "data_hora_cancelamento")
+    private LocalDateTime dataHoraCancelamento;
+
+    @Column(name = "motivo_cancelamento", length = 255)
+    private String motivoCancelamento;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "cancelado_por_id")
+    private Usuario canceladoPor;
+
     @OneToMany(mappedBy = "venda", cascade = CascadeType.ALL)
     @Builder.Default
     private List<ItemVenda> itens = new ArrayList<>();

@@ -17,6 +17,9 @@ public record VendaResponseDto(
         BigDecimal valorRecebido,
         BigDecimal troco,
         StatusVenda status,
+        LocalDateTime dataHoraCancelamento,
+        String motivoCancelamento,
+        Long canceladoPorId,
         List<ItemVendaResponseDto> itens,
         List<PagamentoVendaResponseDto> pagamentos
 ) {

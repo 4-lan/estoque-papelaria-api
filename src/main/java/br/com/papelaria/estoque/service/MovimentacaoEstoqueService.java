@@ -11,9 +11,11 @@ import br.com.papelaria.estoque.repository.MovimentacaoEstoqueRepository;
 import br.com.papelaria.estoque.repository.ProdutoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -104,6 +106,50 @@ public class MovimentacaoEstoqueService {
                 movimentacaoEstoqueRepository.save(movimentacao);
 
         return converterParaResponse(movimentacaoSalva);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void estornarEstoqueVenda(
+            Long produtoId,
+            Integer quantidade,
+            Long vendaId) {
+
+        if (quantidade == null || quantidade <= 0) {
+            throw new IllegalArgumentException(
+                    "A quantidade de estorno deve ser positiva."
+            );
+        }
+
+        Produto produto = produtoRepository.findByIdForUpdate(produtoId)
+                .orElseThrow(() -> new ProdutoNotFoundException(
+                        "Produto com o id: " + produtoId + " não encontrado."
+                ));
+
+        try {
+            produto.setQuantidadeEstoque(
+                    Math.addExact(
+                            produto.getQuantidadeEstoque(),
+                            quantidade
+                    )
+            );
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException(
+                    "O estorno excede o limite de estoque permitido."
+            );
+        }
+
+        produtoRepository.save(produto);
+
+        MovimentacaoEstoque movimentacao = MovimentacaoEstoque.builder()
+                .produto(produto)
+                .tipoMovimentacao(TipoMovimentacao.ENTRADA)
+                .quantidade(quantidade)
+                .dataHora(LocalDateTime.now())
+                .observacao("Estorno referente ao cancelamento da venda #" + vendaId)
+                .build();
+
+        movimentacaoEstoqueRepository.save(movimentacao);
     }
 
 

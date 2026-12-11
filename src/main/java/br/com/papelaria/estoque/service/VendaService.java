@@ -2,10 +2,7 @@
 package br.com.papelaria.estoque.service;
 
 import br.com.papelaria.estoque.config.UsuarioDetails;
-import br.com.papelaria.estoque.dto.request.ItemVendaRequestDto;
-import br.com.papelaria.estoque.dto.request.MovimentacaoRequestDto;
-import br.com.papelaria.estoque.dto.request.PagamentoVendaRequestDto;
-import br.com.papelaria.estoque.dto.request.VendaRequestDto;
+import br.com.papelaria.estoque.dto.request.*;
 import br.com.papelaria.estoque.dto.response.ItemVendaResponseDto;
 import br.com.papelaria.estoque.dto.response.PagamentoVendaResponseDto;
 import br.com.papelaria.estoque.dto.response.VendaResponseDto;
@@ -24,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -370,9 +368,29 @@ public class VendaService {
                 venda.getValorRecebido(),
                 venda.getTroco(),
                 venda.getStatus(),
+                venda.getDataHoraCancelamento(),
+                venda.getMotivoCancelamento(),
+                venda.getCanceladoPor() != null
+                        ? venda.getCanceladoPor().getId()
+                        : null,
                 itens,
                 pagamentos
         );
+    }
+
+    private void estornarItensVenda(Venda venda) {
+
+        venda.getItens().stream()
+                .sorted(Comparator.comparing(
+                        item -> item.getProduto().getId()
+                ))
+                .forEach(item ->
+                        movimentacaoEstoqueService.estornarEstoqueVenda(
+                                item.getProduto().getId(),
+                                item.getQuantidade(),
+                                venda.getId()
+                        )
+                );
     }
 
     @Transactional(readOnly = true)
@@ -503,5 +521,50 @@ public class VendaService {
         baixarEstoque(vendaSalva);
 
         return converterParaResponse(vendaSalva);
+    }
+
+    @Transactional
+    @PreAuthorize("hasRole('ADMIN')")
+    public VendaResponseDto cancelarVenda(
+            Long id,
+            CancelamentoVendaRequestDto dto) {
+
+        Usuario usuario = buscarUsuarioAutenticado();
+
+        Venda venda = vendaRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new VendaNotFoundException(
+                        "Venda com o id: " + id + " não encontrada."
+                ));
+
+        if (venda.getStatus() != StatusVenda.CONCLUIDA) {
+            throw new IllegalArgumentException(
+                    "Somente vendas concluídas podem ser canceladas."
+            );
+        }
+
+        if (dto.motivo() == null || dto.motivo().isBlank()) {
+            throw new IllegalArgumentException(
+                    "O motivo do cancelamento é obrigatório."
+            );
+        }
+
+        String motivo = dto.motivo().strip();
+
+        if (motivo.length() > 255) {
+            throw new IllegalArgumentException(
+                    "O motivo deve possuir no máximo 255 caracteres."
+            );
+        }
+
+        estornarItensVenda(venda);
+
+        venda.setStatus(StatusVenda.CANCELADA);
+        venda.setDataHoraCancelamento(LocalDateTime.now());
+        venda.setMotivoCancelamento(motivo);
+        venda.setCanceladoPor(usuario);
+
+        Venda vendaCancelada = vendaRepository.save(venda);
+
+        return converterParaResponse(vendaCancelada);
     }
 }
