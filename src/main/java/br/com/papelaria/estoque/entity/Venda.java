@@ -37,6 +37,13 @@ public class Venda {
     private BigDecimal desconto = BigDecimal.ZERO;
 
     @Column(nullable = false, precision = 12, scale = 2)
+    private BigDecimal valorRecebido;
+
+    @Column(nullable = false, precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal troco = BigDecimal.ZERO;
+
+    @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal valorTotal;
 
     @Enumerated(EnumType.STRING)

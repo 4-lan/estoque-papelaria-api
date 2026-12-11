@@ -1,0 +1,443 @@
+
+package br.com.papelaria.estoque.service;
+
+import br.com.papelaria.estoque.config.UsuarioDetails;
+import br.com.papelaria.estoque.dto.request.ItemVendaRequestDto;
+import br.com.papelaria.estoque.dto.request.MovimentacaoRequestDto;
+import br.com.papelaria.estoque.dto.request.PagamentoVendaRequestDto;
+import br.com.papelaria.estoque.dto.request.VendaRequestDto;
+import br.com.papelaria.estoque.dto.response.ItemVendaResponseDto;
+import br.com.papelaria.estoque.dto.response.PagamentoVendaResponseDto;
+import br.com.papelaria.estoque.dto.response.VendaResponseDto;
+import br.com.papelaria.estoque.entity.*;
+import br.com.papelaria.estoque.entity.enums.FormaPagamento;
+import br.com.papelaria.estoque.entity.enums.PerfilUsuario;
+import br.com.papelaria.estoque.entity.enums.StatusVenda;
+import br.com.papelaria.estoque.entity.enums.TipoMovimentacao;
+import br.com.papelaria.estoque.exception.ProdutoNotFoundException;
+import br.com.papelaria.estoque.exception.UsuarioNotFoundException;
+import br.com.papelaria.estoque.repository.ProdutoRepository;
+import br.com.papelaria.estoque.repository.UsuarioRepository;
+import br.com.papelaria.estoque.repository.VendaRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class VendaService {
+
+    private static final BigDecimal VALOR_MONETARIO_MAXIMO =
+            new BigDecimal("9999999999.99");
+
+    private final VendaRepository vendaRepository;
+    private final ProdutoRepository produtoRepository;
+    private final UsuarioRepository usuarioRepository;
+    private final MovimentacaoEstoqueService movimentacaoEstoqueService;
+
+    private Usuario buscarUsuarioAutenticado() {
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new AuthenticationCredentialsNotFoundException(
+                    "Usuário não autenticado."
+            );
+        }
+
+        if (!(authentication.getPrincipal() instanceof UsuarioDetails usuarioDetails)) {
+            throw new AuthenticationCredentialsNotFoundException(
+                    "Usuário autenticado inválido."
+            );
+        }
+
+        return usuarioRepository.findById(usuarioDetails.getId())
+                .orElseThrow(() -> new UsuarioNotFoundException(
+                        "Usuário autenticado não encontrado."
+                ));
+    }
+
+    private Map<Long, Integer> agruparItens(
+            List<ItemVendaRequestDto> itens) {
+
+        Map<Long, Integer> itensAgrupados = new TreeMap<>();
+
+        for (ItemVendaRequestDto item : itens) {
+
+            try {
+                itensAgrupados.merge(
+                        item.produtoId(),
+                        item.quantidade(),
+                        Math::addExact
+                );
+            } catch (ArithmeticException e) {
+                throw new IllegalArgumentException(
+                        "Quantidade excede o limite permitido para o produto de id: "
+                                + item.produtoId()
+                );
+            }
+        }
+
+        return itensAgrupados;
+    }
+
+    private Map<Long, Produto> buscarEValidarProdutos(
+            Map<Long, Integer> itensAgrupados) {
+
+        Map<Long, Produto> produtos = new LinkedHashMap<>();
+
+        for (Map.Entry<Long, Integer> item : itensAgrupados.entrySet()) {
+
+            Long produtoId = item.getKey();
+            Integer quantidade = item.getValue();
+
+            Produto produto = produtoRepository.findByIdForUpdate(produtoId)
+                    .orElseThrow(() -> new ProdutoNotFoundException(
+                            "Produto com o id: " + produtoId + " não encontrado."
+                    ));
+
+            if (!Boolean.TRUE.equals(produto.getAtivo())) {
+                throw new IllegalArgumentException(
+                        "O produto " + produto.getNome() + " está inativo."
+                );
+            }
+
+            if (produto.getQuantidadeEstoque() < quantidade) {
+                throw new IllegalArgumentException(
+                        "Estoque insuficiente para o produto: "
+                                + produto.getNome()
+                                + ". Quantidade disponível: "
+                                + produto.getQuantidadeEstoque()
+                                + ". Quantidade solicitada: "
+                                + quantidade
+                );
+            }
+
+            produtos.put(produtoId, produto);
+        }
+
+        return produtos;
+    }
+
+    private void validarLimiteMonetario(
+            BigDecimal valor,
+            String campo) {
+
+        if (valor == null
+                || valor.signum() < 0
+                || valor.compareTo(VALOR_MONETARIO_MAXIMO) > 0
+                || valor.stripTrailingZeros().scale() > 2) {
+
+            throw new IllegalArgumentException(
+                    "Valor monetário inválido para o campo: " + campo
+            );
+        }
+    }
+
+    private List<ItemVenda> construirItensVenda(
+            Venda venda,
+            Map<Long, Integer> itensAgrupados,
+            Map<Long, Produto> produtos) {
+
+        List<ItemVenda> itensVenda = new ArrayList<>();
+
+        for (Map.Entry<Long, Integer> item : itensAgrupados.entrySet()) {
+
+            Long produtoId = item.getKey();
+            Integer quantidade = item.getValue();
+
+            Produto produto = produtos.get(produtoId);
+
+            BigDecimal precoUnitario = produto.getPrecoVenda();
+            BigDecimal precoCustoUnitario = produto.getPrecoCusto();
+
+            validarLimiteMonetario(
+                    precoUnitario,
+                    "Preço unitário"
+            );
+
+            validarLimiteMonetario(
+                    precoCustoUnitario,
+                    "Preço de custo unitário"
+            );
+
+            BigDecimal subtotal = precoUnitario
+                    .multiply(BigDecimal.valueOf(quantidade));
+
+            validarLimiteMonetario(
+                    subtotal,
+                    "Subtotal do item"
+            );
+
+            ItemVenda itemVenda = ItemVenda.builder()
+                    .venda(venda)
+                    .produto(produto)
+                    .quantidade(quantidade)
+                    .precoUnitario(precoUnitario)
+                    .precoCustoUnitario(precoCustoUnitario)
+                    .subtotal(subtotal)
+                    .build();
+
+            itensVenda.add(itemVenda);
+        }
+
+        return itensVenda;
+    }
+
+    private BigDecimal calcularSubtotal(List<ItemVenda> itens) {
+
+        return itens.stream()
+                .map(ItemVenda::getSubtotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private BigDecimal validarDesconto(
+            BigDecimal desconto,
+            BigDecimal subtotal,
+            Usuario usuario) {
+
+        if (desconto == null) {
+            desconto = BigDecimal.ZERO;
+        }
+
+        if (desconto.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException(
+                    "O desconto não pode ser negativo."
+            );
+        }
+
+        if (desconto.compareTo(BigDecimal.ZERO) > 0
+                && usuario.getPerfil() != PerfilUsuario.ADMIN) {
+
+            throw new AccessDeniedException(
+                    "Somente administradores podem conceder descontos."
+            );
+        }
+
+        if (desconto.compareTo(subtotal) >= 0) {
+            throw new IllegalArgumentException(
+                    "O desconto deve ser inferior ao subtotal da venda."
+            );
+        }
+
+        validarLimiteMonetario(desconto, "Desconto");
+
+        return desconto;
+    }
+
+    private BigDecimal validarPagamentos(
+            List<PagamentoVendaRequestDto> pagamentos,
+            BigDecimal valorTotal) {
+
+        BigDecimal totalPago = BigDecimal.ZERO;
+        BigDecimal totalPagoEmDinheiro = BigDecimal.ZERO;
+
+        for (PagamentoVendaRequestDto pagamento : pagamentos) {
+
+            validarLimiteMonetario(pagamento.valor(), "pagamento");
+
+            if (pagamento.valor().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new IllegalArgumentException(
+                        "O valor do pagamento deve ser maior que zero."
+                );
+            }
+
+            totalPago = totalPago.add(pagamento.valor());
+
+            if (pagamento.formaPagamento() == FormaPagamento.DINHEIRO) {
+                totalPagoEmDinheiro = totalPagoEmDinheiro.add(
+                        pagamento.valor()
+                );
+            }
+        }
+
+        validarLimiteMonetario(totalPago, "valor recebido");
+
+        if (totalPago.compareTo(valorTotal) < 0) {
+            throw new IllegalArgumentException(
+                    "Pagamento insuficiente. Valor esperado: "
+                            + valorTotal
+                            + ". Valor informado: "
+                            + totalPago
+            );
+        }
+
+        BigDecimal troco = totalPago.subtract(valorTotal);
+
+        if (troco.compareTo(totalPagoEmDinheiro) > 0) {
+            throw new IllegalArgumentException(
+                    "O troco não pode ser superior ao valor recebido em dinheiro."
+            );
+        }
+
+        return troco;
+    }
+
+    private List<PagamentoVenda> construirPagamentosVenda(
+            Venda venda,
+            List<PagamentoVendaRequestDto> pagamentos) {
+
+        List<PagamentoVenda> pagamentosVenda = new ArrayList<>();
+
+        for (PagamentoVendaRequestDto pagamento : pagamentos) {
+
+            PagamentoVenda pagamentoVenda = PagamentoVenda.builder()
+                    .venda(venda)
+                    .formaPagamento(pagamento.formaPagamento())
+                    .valor(pagamento.valor())
+                    .build();
+
+            pagamentosVenda.add(pagamentoVenda);
+        }
+
+        return pagamentosVenda;
+    }
+
+    private void baixarEstoque(Venda venda) {
+
+        for (ItemVenda item : venda.getItens()) {
+
+            MovimentacaoRequestDto movimentacao =
+                    new MovimentacaoRequestDto(
+                            item.getProduto().getId(),
+                            TipoMovimentacao.SAIDA,
+                            item.getQuantidade(),
+                            "Saída referente à venda #" + venda.getId()
+                    );
+
+            movimentacaoEstoqueService.registrarMovimentacao(
+                    movimentacao
+            );
+        }
+    }
+
+    private ItemVendaResponseDto converterItemParaResponse(
+            ItemVenda item) {
+
+        return new ItemVendaResponseDto(
+                item.getId(),
+                item.getProduto().getId(),
+                item.getProduto().getNome(),
+                item.getQuantidade(),
+                item.getPrecoUnitario(),
+                item.getSubtotal()
+        );
+    }
+
+    private PagamentoVendaResponseDto converterPagamentoParaResponse(
+            PagamentoVenda pagamento) {
+
+        return new PagamentoVendaResponseDto(
+                pagamento.getId(),
+                pagamento.getFormaPagamento(),
+                pagamento.getValor()
+        );
+    }
+
+    private VendaResponseDto converterParaResponse(Venda venda) {
+
+        List<ItemVendaResponseDto> itens = venda.getItens()
+                .stream()
+                .map(this::converterItemParaResponse)
+                .toList();
+
+        List<PagamentoVendaResponseDto> pagamentos = venda.getPagamentos()
+                .stream()
+                .map(this::converterPagamentoParaResponse)
+                .toList();
+
+        return new VendaResponseDto(
+                venda.getId(),
+                venda.getUsuario().getId(),
+                venda.getUsuario().getNome(),
+                venda.getDataHora(),
+                venda.getValorSubtotal(),
+                venda.getDesconto(),
+                venda.getValorTotal(),
+                venda.getValorRecebido(),
+                venda.getTroco(),
+                venda.getStatus(),
+                itens,
+                pagamentos
+        );
+    }
+
+    @Transactional
+    public VendaResponseDto registrarVenda(VendaRequestDto vendaRequestDto) {
+
+        Usuario usuario = buscarUsuarioAutenticado();
+
+        Map<Long, Integer> itensAgrupados =
+                agruparItens(vendaRequestDto.itens());
+
+        Map<Long, Produto> produtos =
+                buscarEValidarProdutos(itensAgrupados);
+
+        Venda venda = Venda.builder()
+                .usuario(usuario)
+                .dataHora(LocalDateTime.now())
+                .status(StatusVenda.CONCLUIDA)
+                .build();
+
+        List<ItemVenda> itensVenda =
+                construirItensVenda(venda, itensAgrupados, produtos);
+
+        BigDecimal subtotal = calcularSubtotal(itensVenda);
+
+        validarLimiteMonetario(
+                subtotal,
+                "Subtotal da venda"
+        );
+
+        BigDecimal desconto = validarDesconto(
+                vendaRequestDto.desconto(),
+                subtotal,
+                usuario
+        );
+
+        BigDecimal valorTotal = subtotal.subtract(desconto);
+
+        validarLimiteMonetario(
+                valorTotal,
+                "Valor total da venda"
+        );
+
+        venda.setItens(itensVenda);
+        venda.setValorSubtotal(subtotal);
+        venda.setDesconto(desconto);
+        venda.setValorTotal(valorTotal);
+
+        BigDecimal troco = validarPagamentos(
+                vendaRequestDto.pagamentos(),
+                valorTotal
+        );
+
+        BigDecimal valorRecebido = valorTotal.add(troco);
+
+        venda.setValorRecebido(valorRecebido);
+        venda.setTroco(troco);
+
+        List<PagamentoVenda> pagamentosVenda =
+                construirPagamentosVenda(
+                        venda,
+                        vendaRequestDto.pagamentos()
+                );
+
+        venda.setPagamentos(pagamentosVenda);
+
+        Venda vendaSalva = vendaRepository.save(venda);
+
+        baixarEstoque(vendaSalva);
+
+        return converterParaResponse(vendaSalva);
+    }
+}

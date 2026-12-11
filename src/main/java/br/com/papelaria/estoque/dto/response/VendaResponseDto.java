@@ -7,7 +7,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public record VendaResponseDto(
-
         Long id,
         Long usuarioId,
         String usuarioNome,
@@ -15,6 +14,8 @@ public record VendaResponseDto(
         BigDecimal valorSubtotal,
         BigDecimal desconto,
         BigDecimal valorTotal,
+        BigDecimal valorRecebido,
+        BigDecimal troco,
         StatusVenda status,
         List<ItemVendaResponseDto> itens,
         List<PagamentoVendaResponseDto> pagamentos
