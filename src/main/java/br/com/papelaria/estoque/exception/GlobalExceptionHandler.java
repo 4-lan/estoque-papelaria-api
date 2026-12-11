@@ -11,7 +11,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ProdutoNotFoundException.class)
     public ResponseEntity<String> tratarProdutoNotFound(
             ProdutoNotFoundException ex
-    ){
+    ) {
         return ResponseEntity
                 .status(HttpStatus.NOT_FOUND)
                 .body(ex.getMessage());
@@ -20,7 +20,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MovimentacaoNotFoundException.class)
     public ResponseEntity<String> tratarMovimentacaoNotFound(
             MovimentacaoNotFoundException ex
-    ){
+    ) {
         return ResponseEntity
                 .status(HttpStatus.NOT_FOUND)
                 .body(ex.getMessage());
@@ -29,7 +29,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(CategoryNotFoundException.class)
     public ResponseEntity<String> tratarCategoryNotFound(
             CategoryNotFoundException ex
-    ){
+    ) {
         return ResponseEntity
                 .status(HttpStatus.NOT_FOUND)
                 .body(ex.getMessage());
@@ -38,7 +38,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<String> tratarIllegalArgumentException(
             IllegalArgumentException ex
-    ){
+    ) {
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .body(ex.getMessage());
@@ -47,7 +47,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(UsuarioNotFoundException.class)
     public ResponseEntity<String> tratarUsuarioNotFound(
             UsuarioNotFoundException ex
-    ){
+    ) {
+        return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .body(ex.getMessage());
+    }
+
+    @ExceptionHandler(VendaNotFoundException.class)
+    public ResponseEntity<String> tratarVendaNotFound(
+            VendaNotFoundException ex
+    ) {
         return ResponseEntity
                 .status(HttpStatus.NOT_FOUND)
                 .body(ex.getMessage());
