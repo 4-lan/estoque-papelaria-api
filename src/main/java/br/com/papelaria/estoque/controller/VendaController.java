@@ -3,7 +3,9 @@ package br.com.papelaria.estoque.controller;
 
 import br.com.papelaria.estoque.dto.request.CancelamentoVendaRequestDto;
 import br.com.papelaria.estoque.dto.request.VendaRequestDto;
+import br.com.papelaria.estoque.dto.response.ResumoVendasResponseDto;
 import br.com.papelaria.estoque.dto.response.VendaResponseDto;
+import br.com.papelaria.estoque.service.ResumoVendaService;
 import br.com.papelaria.estoque.service.VendaService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +27,7 @@ import java.time.LocalDate;
 public class VendaController {
 
     private final VendaService vendaService;
+    private final ResumoVendaService resumoVendaService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO')")
@@ -103,6 +106,25 @@ public class VendaController {
 
         return ResponseEntity.ok(
                 vendaService.cancelarVenda(id, dto)
+        );
+    }
+
+    @GetMapping("/resumo")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ResumoVendasResponseDto> buscarResumoFinanceiro(
+            @RequestParam
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+            LocalDate dataInicial,
+
+            @RequestParam
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+            LocalDate dataFinal
+    ) {
+        return ResponseEntity.ok(
+                resumoVendaService.buscarResumoFinanceiro(
+                        dataInicial,
+                        dataFinal
+                )
         );
     }
 }
