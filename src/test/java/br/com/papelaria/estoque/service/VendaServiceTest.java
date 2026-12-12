@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -25,6 +26,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -1131,5 +1133,659 @@ class VendaServiceTest {
         );
 
         assertEquals(20, produto.getQuantidadeEstoque());
+    }
+
+    @Test
+    void deveCancelarVendaComSucesso() {
+
+        // Arrange
+        Usuario admin = autenticarUsuario(PerfilUsuario.ADMIN);
+
+        Produto produto = criarProduto(
+                1L,
+                "Caderno",
+                "15.00",
+                "8.00",
+                17,
+                true
+        );
+
+        Venda venda = Venda.builder()
+                .id(1L)
+                .usuario(admin)
+                .dataHora(LocalDateTime.now().minusHours(1))
+                .valorSubtotal(new BigDecimal("45.00"))
+                .desconto(BigDecimal.ZERO)
+                .valorTotal(new BigDecimal("45.00"))
+                .valorRecebido(new BigDecimal("45.00"))
+                .troco(BigDecimal.ZERO)
+                .status(StatusVenda.CONCLUIDA)
+                .build();
+
+        ItemVenda item = ItemVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .produto(produto)
+                .quantidade(3)
+                .precoUnitario(new BigDecimal("15.00"))
+                .precoCustoUnitario(new BigDecimal("8.00"))
+                .subtotal(new BigDecimal("45.00"))
+                .build();
+
+        PagamentoVenda pagamento = PagamentoVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .formaPagamento(FormaPagamento.PIX)
+                .valor(new BigDecimal("45.00"))
+                .build();
+
+        venda.setItens(List.of(item));
+        venda.setPagamentos(List.of(pagamento));
+
+        when(vendaRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(venda));
+
+        when(vendaRepository.save(any(Venda.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto(
+                        "Cliente desistiu da compra."
+                );
+
+        // Act
+        VendaResponseDto resultado =
+                vendaService.cancelarVenda(1L, request);
+
+        // Assert
+        assertNotNull(resultado);
+
+        assertEquals(1L, resultado.id());
+
+        assertEquals(
+                StatusVenda.CANCELADA,
+                resultado.status()
+        );
+
+        assertEquals(
+                "Cliente desistiu da compra.",
+                resultado.motivoCancelamento()
+        );
+
+        assertNotNull(resultado.dataHoraCancelamento());
+
+        assertEquals(
+                admin.getId(),
+                resultado.canceladoPorId()
+        );
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                resultado.valorTotal()
+        );
+
+        verify(vendaRepository, times(1))
+                .findByIdForUpdate(1L);
+
+        verify(movimentacaoEstoqueService, times(1))
+                .estornarEstoqueVenda(1L, 3, 1L);
+
+        verify(vendaRepository, times(1))
+                .save(venda);
+
+        verifyNoMoreInteractions(movimentacaoEstoqueService);
+
+        verifyNoInteractions(produtoRepository);
+    }
+
+    @Test
+    void deveLancarExcecaoAoCancelarVendaInexistente() {
+
+        // Arrange
+        autenticarUsuario(PerfilUsuario.ADMIN);
+
+        when(vendaRepository.findByIdForUpdate(999L))
+                .thenReturn(Optional.empty());
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto(
+                        "Cliente desistiu da compra."
+                );
+
+        // Act e Assert
+        VendaNotFoundException exception = assertThrows(
+                VendaNotFoundException.class,
+                () -> vendaService.cancelarVenda(999L, request)
+        );
+
+        assertEquals(
+                "Venda com o id: 999 não encontrada.",
+                exception.getMessage()
+        );
+
+        verify(vendaRepository, times(1))
+                .findByIdForUpdate(999L);
+
+        verify(vendaRepository, never())
+                .save(any(Venda.class));
+
+        verifyNoInteractions(
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirCancelamentoDeVendaJaCancelada() {
+
+        // Arrange
+        Usuario admin = autenticarUsuario(PerfilUsuario.ADMIN);
+
+        LocalDateTime dataCancelamentoOriginal =
+                LocalDateTime.now().minusHours(1);
+
+        Venda venda = Venda.builder()
+                .id(1L)
+                .usuario(admin)
+                .status(StatusVenda.CANCELADA)
+                .dataHoraCancelamento(dataCancelamentoOriginal)
+                .motivoCancelamento("Cliente desistiu da compra.")
+                .canceladoPor(admin)
+                .build();
+
+        when(vendaRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(venda));
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto(
+                        "Segundo cancelamento."
+                );
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.cancelarVenda(1L, request)
+        );
+
+        assertEquals(
+                "Somente vendas concluídas podem ser canceladas.",
+                exception.getMessage()
+        );
+
+        assertEquals(
+                StatusVenda.CANCELADA,
+                venda.getStatus()
+        );
+
+        assertEquals(
+                "Cliente desistiu da compra.",
+                venda.getMotivoCancelamento()
+        );
+
+        assertEquals(
+                dataCancelamentoOriginal,
+                venda.getDataHoraCancelamento()
+        );
+
+        assertSame(admin, venda.getCanceladoPor());
+
+        verify(vendaRepository, times(1))
+                .findByIdForUpdate(1L);
+
+        verify(vendaRepository, never())
+                .save(any(Venda.class));
+
+        verifyNoInteractions(
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirCancelamentoSemAutenticacao() {
+
+        // Arrange
+        SecurityContextHolder.clearContext();
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto(
+                        "Cliente desistiu da compra."
+                );
+
+        // Act e Assert
+        AuthenticationCredentialsNotFoundException exception =
+                assertThrows(
+                        AuthenticationCredentialsNotFoundException.class,
+                        () -> vendaService.cancelarVenda(1L, request)
+                );
+
+        assertEquals(
+                "Usuário não autenticado.",
+                exception.getMessage()
+        );
+
+        verifyNoInteractions(
+                vendaRepository,
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveEstornarTodosOsProdutosAoCancelarVenda() {
+
+        // Arrange
+        Usuario admin = autenticarUsuario(PerfilUsuario.ADMIN);
+
+        Produto caderno = criarProduto(
+                1L, "Caderno", "15.00", "8.00", 17, true
+        );
+
+        Produto caneta = criarProduto(
+                2L, "Caneta", "5.00", "2.00", 16, true
+        );
+
+        Venda venda = Venda.builder()
+                .id(1L)
+                .usuario(admin)
+                .dataHora(LocalDateTime.now().minusHours(1))
+                .valorSubtotal(new BigDecimal("65.00"))
+                .desconto(BigDecimal.ZERO)
+                .valorTotal(new BigDecimal("65.00"))
+                .valorRecebido(new BigDecimal("65.00"))
+                .troco(BigDecimal.ZERO)
+                .status(StatusVenda.CONCLUIDA)
+                .build();
+
+        ItemVenda itemCaderno = ItemVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .produto(caderno)
+                .quantidade(3)
+                .precoUnitario(new BigDecimal("15.00"))
+                .precoCustoUnitario(new BigDecimal("8.00"))
+                .subtotal(new BigDecimal("45.00"))
+                .build();
+
+        ItemVenda itemCaneta = ItemVenda.builder()
+                .id(2L)
+                .venda(venda)
+                .produto(caneta)
+                .quantidade(4)
+                .precoUnitario(new BigDecimal("5.00"))
+                .precoCustoUnitario(new BigDecimal("2.00"))
+                .subtotal(new BigDecimal("20.00"))
+                .build();
+
+        PagamentoVenda pagamento = PagamentoVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .formaPagamento(FormaPagamento.PIX)
+                .valor(new BigDecimal("65.00"))
+                .build();
+
+        venda.setItens(List.of(itemCaneta, itemCaderno));
+        venda.setPagamentos(List.of(pagamento));
+
+        when(vendaRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(venda));
+
+        when(vendaRepository.save(any(Venda.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto(
+                        "Cancelamento de venda com múltiplos produtos."
+                );
+
+        // Act
+        VendaResponseDto resultado =
+                vendaService.cancelarVenda(1L, request);
+
+        // Assert
+        assertEquals(StatusVenda.CANCELADA, resultado.status());
+
+        assertEquals(2, resultado.itens().size());
+
+        assertEquals(
+                new BigDecimal("65.00"),
+                resultado.valorTotal()
+        );
+
+        InOrder ordem = inOrder(
+                vendaRepository,
+                movimentacaoEstoqueService
+        );
+
+        ordem.verify(vendaRepository)
+                .findByIdForUpdate(1L);
+
+        ordem.verify(movimentacaoEstoqueService)
+                .estornarEstoqueVenda(1L, 3, 1L);
+
+        ordem.verify(movimentacaoEstoqueService)
+                .estornarEstoqueVenda(2L, 4, 1L);
+
+        ordem.verify(vendaRepository)
+                .save(venda);
+
+        verifyNoMoreInteractions(
+                vendaRepository,
+                movimentacaoEstoqueService
+        );
+
+        verifyNoInteractions(produtoRepository);
+    }
+
+    @Test
+    void devePreservarValoresFinanceirosAoCancelarVenda() {
+
+        // Arrange
+        Usuario admin = autenticarUsuario(PerfilUsuario.ADMIN);
+
+        Produto produto = criarProduto(
+                1L, "Caderno", "18.00", "10.00", 17, true
+        );
+
+        Venda venda = Venda.builder()
+                .id(1L)
+                .usuario(admin)
+                .dataHora(LocalDateTime.now().minusHours(1))
+                .valorSubtotal(new BigDecimal("45.00"))
+                .desconto(new BigDecimal("5.00"))
+                .valorTotal(new BigDecimal("40.00"))
+                .valorRecebido(new BigDecimal("50.00"))
+                .troco(new BigDecimal("10.00"))
+                .status(StatusVenda.CONCLUIDA)
+                .build();
+
+        ItemVenda item = ItemVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .produto(produto)
+                .quantidade(3)
+                .precoUnitario(new BigDecimal("15.00"))
+                .precoCustoUnitario(new BigDecimal("8.00"))
+                .subtotal(new BigDecimal("45.00"))
+                .build();
+
+        PagamentoVenda pagamento = PagamentoVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .formaPagamento(FormaPagamento.DINHEIRO)
+                .valor(new BigDecimal("50.00"))
+                .build();
+
+        venda.setItens(List.of(item));
+        venda.setPagamentos(List.of(pagamento));
+
+        when(vendaRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(venda));
+
+        when(vendaRepository.save(any(Venda.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto(
+                        "Cancelamento para devolução."
+                );
+
+        // Act
+        VendaResponseDto resultado =
+                vendaService.cancelarVenda(1L, request);
+
+        // Assert
+        assertEquals(StatusVenda.CANCELADA, resultado.status());
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                resultado.valorSubtotal()
+        );
+
+        assertEquals(
+                new BigDecimal("5.00"),
+                resultado.desconto()
+        );
+
+        assertEquals(
+                new BigDecimal("40.00"),
+                resultado.valorTotal()
+        );
+
+        assertEquals(
+                new BigDecimal("50.00"),
+                resultado.valorRecebido()
+        );
+
+        assertEquals(
+                new BigDecimal("10.00"),
+                resultado.troco()
+        );
+
+        assertEquals(1, resultado.itens().size());
+        assertEquals(1, resultado.pagamentos().size());
+
+        assertEquals(
+                new BigDecimal("15.00"),
+                resultado.itens().get(0).precoUnitario()
+        );
+
+        assertEquals(
+                3,
+                resultado.itens().get(0).quantidade()
+        );
+
+        assertEquals(
+                FormaPagamento.DINHEIRO,
+                resultado.pagamentos().get(0).formaPagamento()
+        );
+
+        assertEquals(
+                new BigDecimal("50.00"),
+                resultado.pagamentos().get(0).valor()
+        );
+
+        ArgumentCaptor<Venda> vendaCaptor =
+                ArgumentCaptor.forClass(Venda.class);
+
+        verify(vendaRepository).save(vendaCaptor.capture());
+
+        Venda vendaSalva = vendaCaptor.getValue();
+
+        assertEquals(
+                new BigDecimal("8.00"),
+                vendaSalva.getItens().get(0).getPrecoCustoUnitario()
+        );
+
+        assertEquals(
+                new BigDecimal("15.00"),
+                vendaSalva.getItens().get(0).getPrecoUnitario()
+        );
+
+        verify(movimentacaoEstoqueService)
+                .estornarEstoqueVenda(1L, 3, 1L);
+
+        verifyNoMoreInteractions(movimentacaoEstoqueService);
+
+        verifyNoInteractions(produtoRepository);
+    }
+
+    @Test
+    void deveRegistrarAuditoriaAoCancelarVenda() {
+
+        // Arrange
+        Usuario admin = autenticarUsuario(PerfilUsuario.ADMIN);
+
+        Usuario funcionario = new Usuario();
+        funcionario.setId(2L);
+        funcionario.setNome("Funcionário Teste");
+        funcionario.setPerfil(PerfilUsuario.FUNCIONARIO);
+        funcionario.setAtivo(true);
+
+        Produto produto = criarProduto(
+                1L, "Caderno", "15.00", "8.00", 17, true
+        );
+
+        LocalDateTime dataVendaOriginal =
+                LocalDateTime.now().minusHours(2);
+
+        Venda venda = Venda.builder()
+                .id(1L)
+                .usuario(funcionario)
+                .dataHora(dataVendaOriginal)
+                .valorSubtotal(new BigDecimal("45.00"))
+                .desconto(BigDecimal.ZERO)
+                .valorTotal(new BigDecimal("45.00"))
+                .valorRecebido(new BigDecimal("45.00"))
+                .troco(BigDecimal.ZERO)
+                .status(StatusVenda.CONCLUIDA)
+                .build();
+
+        ItemVenda item = ItemVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .produto(produto)
+                .quantidade(3)
+                .precoUnitario(new BigDecimal("15.00"))
+                .precoCustoUnitario(new BigDecimal("8.00"))
+                .subtotal(new BigDecimal("45.00"))
+                .build();
+
+        PagamentoVenda pagamento = PagamentoVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .formaPagamento(FormaPagamento.PIX)
+                .valor(new BigDecimal("45.00"))
+                .build();
+
+        venda.setItens(List.of(item));
+        venda.setPagamentos(List.of(pagamento));
+
+        when(vendaRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(venda));
+
+        when(vendaRepository.save(any(Venda.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto(
+                        "  Erro no registro da venda.  "
+                );
+
+        LocalDateTime antesCancelamento = LocalDateTime.now();
+
+        // Act
+        VendaResponseDto resultado =
+                vendaService.cancelarVenda(1L, request);
+
+        LocalDateTime depoisCancelamento = LocalDateTime.now();
+
+        // Assert
+        assertEquals(StatusVenda.CANCELADA, resultado.status());
+
+        assertEquals(2L, resultado.usuarioId());
+
+        assertEquals(
+                "Funcionário Teste",
+                resultado.usuarioNome()
+        );
+
+        assertEquals(1L, resultado.canceladoPorId());
+
+        assertEquals(
+                "Erro no registro da venda.",
+                resultado.motivoCancelamento()
+        );
+
+        assertEquals(dataVendaOriginal, resultado.dataHora());
+
+        assertNotNull(resultado.dataHoraCancelamento());
+
+        assertFalse(
+                resultado.dataHoraCancelamento()
+                        .isBefore(antesCancelamento)
+        );
+
+        assertFalse(
+                resultado.dataHoraCancelamento()
+                        .isAfter(depoisCancelamento)
+        );
+
+        ArgumentCaptor<Venda> vendaCaptor =
+                ArgumentCaptor.forClass(Venda.class);
+
+        verify(vendaRepository).save(vendaCaptor.capture());
+
+        Venda vendaSalva = vendaCaptor.getValue();
+
+        assertSame(funcionario, vendaSalva.getUsuario());
+
+        assertSame(admin, vendaSalva.getCanceladoPor());
+
+        verify(movimentacaoEstoqueService)
+                .estornarEstoqueVenda(1L, 3, 1L);
+
+        verifyNoMoreInteractions(movimentacaoEstoqueService);
+
+        verifyNoInteractions(produtoRepository);
+    }
+
+    @Test
+    void deveImpedirCancelamentoSemMotivoValido() {
+
+        // Arrange
+        Usuario admin = autenticarUsuario(PerfilUsuario.ADMIN);
+
+        Venda venda = Venda.builder()
+                .id(1L)
+                .usuario(admin)
+                .dataHora(LocalDateTime.now().minusHours(1))
+                .valorSubtotal(new BigDecimal("45.00"))
+                .desconto(BigDecimal.ZERO)
+                .valorTotal(new BigDecimal("45.00"))
+                .valorRecebido(new BigDecimal("45.00"))
+                .troco(BigDecimal.ZERO)
+                .status(StatusVenda.CONCLUIDA)
+                .build();
+
+        when(vendaRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(venda));
+
+        CancelamentoVendaRequestDto request =
+                new CancelamentoVendaRequestDto("   ");
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.cancelarVenda(1L, request)
+        );
+
+        assertEquals(
+                "O motivo do cancelamento é obrigatório.",
+                exception.getMessage()
+        );
+
+        assertEquals(
+                StatusVenda.CONCLUIDA,
+                venda.getStatus()
+        );
+
+        assertNull(venda.getDataHoraCancelamento());
+
+        assertNull(venda.getMotivoCancelamento());
+
+        assertNull(venda.getCanceladoPor());
+
+        verify(vendaRepository, times(1))
+                .findByIdForUpdate(1L);
+
+        verify(vendaRepository, never())
+                .save(any(Venda.class));
+
+        verifyNoInteractions(
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
     }
 }
