@@ -20,12 +20,14 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.data.domain.*;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -135,6 +137,75 @@ class VendaServiceTest {
         produto.setAtivo(ativo);
 
         return produto;
+    }
+
+    private Venda criarVendaParaConsulta(
+            Long vendaId,
+            Long usuarioId,
+            LocalDateTime dataHora,
+            StatusVenda status) {
+
+        Usuario usuario = new Usuario();
+        usuario.setId(usuarioId);
+        usuario.setNome("Funcionário Teste");
+        usuario.setPerfil(PerfilUsuario.FUNCIONARIO);
+        usuario.setAtivo(true);
+
+        Produto produto = criarProduto(
+                1L,
+                "Caderno",
+                "15.00",
+                "8.00",
+                17,
+                true
+        );
+
+        Venda venda = Venda.builder()
+                .id(vendaId)
+                .usuario(usuario)
+                .dataHora(dataHora)
+                .valorSubtotal(new BigDecimal("45.00"))
+                .desconto(BigDecimal.ZERO)
+                .valorTotal(new BigDecimal("45.00"))
+                .valorRecebido(new BigDecimal("45.00"))
+                .troco(BigDecimal.ZERO)
+                .status(status)
+                .build();
+
+        ItemVenda item = ItemVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .produto(produto)
+                .quantidade(3)
+                .precoUnitario(new BigDecimal("15.00"))
+                .precoCustoUnitario(new BigDecimal("8.00"))
+                .subtotal(new BigDecimal("45.00"))
+                .build();
+
+        PagamentoVenda pagamento = PagamentoVenda.builder()
+                .id(1L)
+                .venda(venda)
+                .formaPagamento(FormaPagamento.PIX)
+                .valor(new BigDecimal("45.00"))
+                .build();
+
+        venda.setItens(List.of(item));
+        venda.setPagamentos(List.of(pagamento));
+
+        if (status == StatusVenda.CANCELADA) {
+
+            Usuario administrador = new Usuario();
+            administrador.setId(99L);
+            administrador.setNome("Administrador");
+            administrador.setPerfil(PerfilUsuario.ADMIN);
+            administrador.setAtivo(true);
+
+            venda.setDataHoraCancelamento(dataHora.plusHours(1));
+            venda.setMotivoCancelamento("Cliente desistiu da compra.");
+            venda.setCanceladoPor(administrador);
+        }
+
+        return venda;
     }
 
     @Test
@@ -1784,6 +1855,805 @@ class VendaServiceTest {
                 .save(any(Venda.class));
 
         verifyNoInteractions(
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveBuscarVendaPorIdComSucesso() {
+
+        // Arrange
+        LocalDateTime dataHora =
+                LocalDateTime.of(2026, 12, 10, 14, 30);
+
+        Venda venda = criarVendaParaConsulta(
+                1L,
+                2L,
+                dataHora,
+                StatusVenda.CONCLUIDA
+        );
+
+        when(vendaRepository.findById(1L))
+                .thenReturn(Optional.of(venda));
+
+        // Act
+        VendaResponseDto resultado =
+                vendaService.buscarVendaPorId(1L);
+
+        // Assert
+        assertNotNull(resultado);
+
+        assertEquals(1L, resultado.id());
+        assertEquals(2L, resultado.usuarioId());
+        assertEquals("Funcionário Teste", resultado.usuarioNome());
+        assertEquals(dataHora, resultado.dataHora());
+
+        assertEquals(
+                StatusVenda.CONCLUIDA,
+                resultado.status()
+        );
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                resultado.valorSubtotal()
+        );
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                resultado.valorTotal()
+        );
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                resultado.valorRecebido()
+        );
+
+        assertEquals(
+                0,
+                BigDecimal.ZERO.compareTo(resultado.desconto())
+        );
+
+        assertEquals(
+                0,
+                BigDecimal.ZERO.compareTo(resultado.troco())
+        );
+
+        assertNull(resultado.dataHoraCancelamento());
+        assertNull(resultado.motivoCancelamento());
+        assertNull(resultado.canceladoPorId());
+
+        assertEquals(1, resultado.itens().size());
+
+        var item = resultado.itens().get(0);
+
+        assertEquals(1L, item.id());
+        assertEquals(1L, item.produtoId());
+        assertEquals("Caderno", item.produtoNome());
+        assertEquals(3, item.quantidade());
+
+        assertEquals(
+                new BigDecimal("15.00"),
+                item.precoUnitario()
+        );
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                item.subtotal()
+        );
+
+        assertEquals(1, resultado.pagamentos().size());
+
+        var pagamento = resultado.pagamentos().get(0);
+
+        assertEquals(1L, pagamento.id());
+
+        assertEquals(
+                FormaPagamento.PIX,
+                pagamento.formaPagamento()
+        );
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                pagamento.valor()
+        );
+
+        verify(vendaRepository).findById(1L);
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveLancarExcecaoAoBuscarVendaInexistente() {
+
+        // Arrange
+        when(vendaRepository.findById(999L))
+                .thenReturn(Optional.empty());
+
+        // Act e Assert
+        VendaNotFoundException exception = assertThrows(
+                VendaNotFoundException.class,
+                () -> vendaService.buscarVendaPorId(999L)
+        );
+
+        assertEquals(
+                "Venda com o id: 999 não encontrada.",
+                exception.getMessage()
+        );
+
+        verify(vendaRepository).findById(999L);
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveListarVendasComPaginacao() {
+
+        // Arrange
+        Pageable pageable = PageRequest.of(
+                0,
+                2,
+                Sort.by(
+                        Sort.Direction.DESC,
+                        "dataHora",
+                        "id"
+                )
+        );
+
+        Venda venda1 = criarVendaParaConsulta(
+                1L,
+                2L,
+                LocalDateTime.of(2026, 12, 10, 10, 0),
+                StatusVenda.CONCLUIDA
+        );
+
+        Venda venda2 = criarVendaParaConsulta(
+                2L,
+                3L,
+                LocalDateTime.of(2026, 12, 10, 15, 0),
+                StatusVenda.CANCELADA
+        );
+
+        Page<Venda> pagina = new PageImpl<>(
+                List.of(venda2, venda1),
+                pageable,
+                5
+        );
+
+        when(vendaRepository.findAll(pageable))
+                .thenReturn(pagina);
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendas(pageable);
+
+        // Assert
+        assertNotNull(resultado);
+
+        assertEquals(2, resultado.getContent().size());
+        assertEquals(5L, resultado.getTotalElements());
+        assertEquals(3, resultado.getTotalPages());
+
+        assertEquals(0, resultado.getNumber());
+        assertEquals(2, resultado.getSize());
+
+        assertTrue(resultado.isFirst());
+        assertFalse(resultado.isLast());
+        assertTrue(resultado.hasNext());
+
+        assertEquals(pageable.getSort(), resultado.getSort());
+
+        VendaResponseDto primeiraVenda =
+                resultado.getContent().get(0);
+
+        VendaResponseDto segundaVenda =
+                resultado.getContent().get(1);
+
+        assertEquals(2L, primeiraVenda.id());
+        assertEquals(3L, primeiraVenda.usuarioId());
+
+        assertEquals(
+                StatusVenda.CANCELADA,
+                primeiraVenda.status()
+        );
+
+        assertEquals(
+                venda2.getDataHoraCancelamento(),
+                primeiraVenda.dataHoraCancelamento()
+        );
+
+        assertEquals(
+                "Cliente desistiu da compra.",
+                primeiraVenda.motivoCancelamento()
+        );
+
+        assertEquals(99L, primeiraVenda.canceladoPorId());
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                primeiraVenda.valorTotal()
+        );
+
+        assertEquals(1L, segundaVenda.id());
+        assertEquals(2L, segundaVenda.usuarioId());
+
+        assertEquals(
+                StatusVenda.CONCLUIDA,
+                segundaVenda.status()
+        );
+
+        assertNull(segundaVenda.dataHoraCancelamento());
+        assertNull(segundaVenda.motivoCancelamento());
+        assertNull(segundaVenda.canceladoPorId());
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                segundaVenda.valorTotal()
+        );
+
+        verify(vendaRepository).findAll(pageable);
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveRetornarPaginaVaziaQuandoNaoExistiremVendas() {
+
+        // Arrange
+        Pageable pageable = PageRequest.of(
+                0,
+                10,
+                Sort.by(
+                        Sort.Direction.DESC,
+                        "dataHora",
+                        "id"
+                )
+        );
+
+        when(vendaRepository.findAll(pageable))
+                .thenReturn(Page.empty(pageable));
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendas(pageable);
+
+        // Assert
+        assertNotNull(resultado);
+
+        assertTrue(resultado.isEmpty());
+        assertTrue(resultado.getContent().isEmpty());
+
+        assertEquals(0L, resultado.getTotalElements());
+        assertEquals(0, resultado.getTotalPages());
+        assertEquals(0, resultado.getNumber());
+        assertEquals(10, resultado.getSize());
+        assertEquals(0, resultado.getNumberOfElements());
+
+        assertFalse(resultado.hasNext());
+        assertFalse(resultado.hasPrevious());
+
+        assertEquals(pageable.getSort(), resultado.getSort());
+
+        verify(vendaRepository).findAll(pageable);
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveListarVendasPorPeriodoValido() {
+
+        // Arrange
+        LocalDate dataInicial = LocalDate.of(2026, 12, 10);
+        LocalDate dataFinal = LocalDate.of(2026, 12, 14);
+
+        LocalDateTime inicioEsperado =
+                LocalDateTime.of(2026, 12, 10, 0, 0);
+
+        LocalDateTime fimEsperado =
+                LocalDateTime.of(2026, 12, 15, 0, 0);
+
+        Pageable pageable = PageRequest.of(
+                0,
+                10,
+                Sort.by(
+                        Sort.Direction.DESC,
+                        "dataHora",
+                        "id"
+                )
+        );
+
+        Venda venda1 = criarVendaParaConsulta(
+                1L,
+                2L,
+                LocalDateTime.of(2026, 12, 10, 0, 0),
+                StatusVenda.CONCLUIDA
+        );
+
+        Venda venda2 = criarVendaParaConsulta(
+                2L,
+                3L,
+                LocalDateTime.of(
+                        2026, 12, 14, 23, 59, 59
+                ),
+                StatusVenda.CANCELADA
+        );
+
+        Page<Venda> pagina = new PageImpl<>(
+                List.of(venda2, venda1),
+                pageable,
+                2
+        );
+
+        when(vendaRepository
+                .findByDataHoraGreaterThanEqualAndDataHoraLessThan(
+                        inicioEsperado,
+                        fimEsperado,
+                        pageable
+                ))
+                .thenReturn(pagina);
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendasPorPeriodo(
+                        dataInicial,
+                        dataFinal,
+                        pageable
+                );
+
+        // Assert
+        assertNotNull(resultado);
+
+        assertEquals(2L, resultado.getTotalElements());
+        assertEquals(1, resultado.getTotalPages());
+        assertEquals(2, resultado.getNumberOfElements());
+        assertEquals(0, resultado.getNumber());
+        assertEquals(10, resultado.getSize());
+
+        assertTrue(resultado.isFirst());
+        assertTrue(resultado.isLast());
+
+        assertEquals(pageable.getSort(), resultado.getSort());
+
+        VendaResponseDto primeiraVenda =
+                resultado.getContent().get(0);
+
+        VendaResponseDto segundaVenda =
+                resultado.getContent().get(1);
+
+        assertEquals(2L, primeiraVenda.id());
+        assertEquals(3L, primeiraVenda.usuarioId());
+        assertEquals(venda2.getDataHora(), primeiraVenda.dataHora());
+
+        assertEquals(
+                StatusVenda.CANCELADA,
+                primeiraVenda.status()
+        );
+
+        assertEquals(99L, primeiraVenda.canceladoPorId());
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                primeiraVenda.valorTotal()
+        );
+
+        assertEquals(1L, segundaVenda.id());
+        assertEquals(2L, segundaVenda.usuarioId());
+        assertEquals(venda1.getDataHora(), segundaVenda.dataHora());
+
+        assertEquals(
+                StatusVenda.CONCLUIDA,
+                segundaVenda.status()
+        );
+
+        assertNull(segundaVenda.canceladoPorId());
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                segundaVenda.valorTotal()
+        );
+
+        verify(vendaRepository)
+                .findByDataHoraGreaterThanEqualAndDataHoraLessThan(
+                        inicioEsperado,
+                        fimEsperado,
+                        pageable
+                );
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaDeVendasComDataInicialNula() {
+
+        // Arrange
+        LocalDate dataFinal = LocalDate.of(2026, 12, 14);
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.listarVendasPorPeriodo(
+                        null,
+                        dataFinal,
+                        pageable
+                )
+        );
+
+        assertEquals(
+                "As datas inicial e final são obrigatórias.",
+                exception.getMessage()
+        );
+
+        verifyNoInteractions(
+                vendaRepository,
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaDeVendasComDataFinalNula() {
+
+        // Arrange
+        LocalDate dataInicial = LocalDate.of(2026, 12, 10);
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.listarVendasPorPeriodo(
+                        dataInicial,
+                        null,
+                        pageable
+                )
+        );
+
+        assertEquals(
+                "As datas inicial e final são obrigatórias.",
+                exception.getMessage()
+        );
+
+        verifyNoInteractions(
+                vendaRepository,
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaDeVendasComPeriodoInvertido() {
+
+        // Arrange
+        LocalDate dataInicial = LocalDate.of(2026, 12, 14);
+        LocalDate dataFinal = LocalDate.of(2026, 12, 10);
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.listarVendasPorPeriodo(
+                        dataInicial,
+                        dataFinal,
+                        pageable
+                )
+        );
+
+        assertEquals(
+                "A data inicial não pode ser posterior à data final.",
+                exception.getMessage()
+        );
+
+        verifyNoInteractions(
+                vendaRepository,
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveRetornarPaginaVaziaAoConsultarPeriodoSemVendas() {
+
+        // Arrange
+        LocalDate dataInicial = LocalDate.of(2026, 12, 10);
+        LocalDate dataFinal = LocalDate.of(2026, 12, 10);
+
+        LocalDateTime inicioEsperado =
+                LocalDateTime.of(2026, 12, 10, 0, 0);
+
+        LocalDateTime fimEsperado =
+                LocalDateTime.of(2026, 12, 11, 0, 0);
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(vendaRepository
+                .findByDataHoraGreaterThanEqualAndDataHoraLessThan(
+                        inicioEsperado,
+                        fimEsperado,
+                        pageable
+                ))
+                .thenReturn(Page.empty(pageable));
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendasPorPeriodo(
+                        dataInicial,
+                        dataFinal,
+                        pageable
+                );
+
+        // Assert
+        assertNotNull(resultado);
+        assertTrue(resultado.isEmpty());
+
+        assertEquals(0L, resultado.getTotalElements());
+        assertEquals(0, resultado.getTotalPages());
+        assertEquals(0, resultado.getNumber());
+        assertEquals(10, resultado.getSize());
+
+        assertFalse(resultado.hasNext());
+
+        verify(vendaRepository)
+                .findByDataHoraGreaterThanEqualAndDataHoraLessThan(
+                        inicioEsperado,
+                        fimEsperado,
+                        pageable
+                );
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                produtoRepository,
+                usuarioRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveListarVendasPorUsuarioExistente() {
+
+        // Arrange
+        Long usuarioId = 2L;
+
+        Pageable pageable = PageRequest.of(
+                0,
+                2,
+                Sort.by(
+                        Sort.Direction.DESC,
+                        "dataHora",
+                        "id"
+                )
+        );
+
+        Venda venda1 = criarVendaParaConsulta(
+                1L,
+                usuarioId,
+                LocalDateTime.of(2026, 12, 10, 10, 0),
+                StatusVenda.CONCLUIDA
+        );
+
+        Venda venda2 = criarVendaParaConsulta(
+                2L,
+                usuarioId,
+                LocalDateTime.of(2026, 12, 11, 15, 0),
+                StatusVenda.CANCELADA
+        );
+
+        Page<Venda> pagina = new PageImpl<>(
+                List.of(venda2, venda1),
+                pageable,
+                5
+        );
+
+        when(usuarioRepository.existsById(usuarioId))
+                .thenReturn(true);
+
+        when(vendaRepository.findByUsuarioId(
+                usuarioId,
+                pageable
+        )).thenReturn(pagina);
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendasPorUsuario(
+                        usuarioId,
+                        pageable
+                );
+
+        // Assert
+        assertNotNull(resultado);
+
+        assertEquals(5L, resultado.getTotalElements());
+        assertEquals(3, resultado.getTotalPages());
+        assertEquals(2, resultado.getNumberOfElements());
+        assertEquals(0, resultado.getNumber());
+        assertEquals(2, resultado.getSize());
+
+        assertTrue(resultado.isFirst());
+        assertFalse(resultado.isLast());
+        assertTrue(resultado.hasNext());
+
+        assertEquals(pageable.getSort(), resultado.getSort());
+
+        VendaResponseDto primeiraVenda =
+                resultado.getContent().get(0);
+
+        VendaResponseDto segundaVenda =
+                resultado.getContent().get(1);
+
+        assertEquals(2L, primeiraVenda.id());
+        assertEquals(usuarioId, primeiraVenda.usuarioId());
+
+        assertEquals(
+                StatusVenda.CANCELADA,
+                primeiraVenda.status()
+        );
+
+        assertEquals(99L, primeiraVenda.canceladoPorId());
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                primeiraVenda.valorTotal()
+        );
+
+        assertEquals(1L, segundaVenda.id());
+        assertEquals(usuarioId, segundaVenda.usuarioId());
+
+        assertEquals(
+                StatusVenda.CONCLUIDA,
+                segundaVenda.status()
+        );
+
+        assertNull(segundaVenda.canceladoPorId());
+
+        assertEquals(
+                new BigDecimal("45.00"),
+                segundaVenda.valorTotal()
+        );
+
+        InOrder inOrder = inOrder(
+                usuarioRepository,
+                vendaRepository
+        );
+
+        inOrder.verify(usuarioRepository)
+                .existsById(usuarioId);
+
+        inOrder.verify(vendaRepository)
+                .findByUsuarioId(usuarioId, pageable);
+
+        verifyNoMoreInteractions(
+                usuarioRepository,
+                vendaRepository
+        );
+
+        verifyNoInteractions(
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveRetornarPaginaVaziaQuandoUsuarioNaoPossuirVendas() {
+
+        // Arrange
+        Long usuarioId = 3L;
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(usuarioRepository.existsById(usuarioId))
+                .thenReturn(true);
+
+        when(vendaRepository.findByUsuarioId(
+                usuarioId,
+                pageable
+        )).thenReturn(Page.empty(pageable));
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendasPorUsuario(
+                        usuarioId,
+                        pageable
+                );
+
+        // Assert
+        assertNotNull(resultado);
+        assertTrue(resultado.isEmpty());
+        assertTrue(resultado.getContent().isEmpty());
+
+        assertEquals(0L, resultado.getTotalElements());
+        assertEquals(0, resultado.getTotalPages());
+        assertEquals(0, resultado.getNumber());
+        assertEquals(10, resultado.getSize());
+        assertEquals(0, resultado.getNumberOfElements());
+
+        assertFalse(resultado.hasNext());
+        assertFalse(resultado.hasPrevious());
+
+        verify(usuarioRepository)
+                .existsById(usuarioId);
+
+        verify(vendaRepository)
+                .findByUsuarioId(usuarioId, pageable);
+
+        verifyNoMoreInteractions(
+                usuarioRepository,
+                vendaRepository
+        );
+
+        verifyNoInteractions(
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaDeVendasDeUsuarioInexistente() {
+
+        // Arrange
+        Long usuarioId = 999L;
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(usuarioRepository.existsById(usuarioId))
+                .thenReturn(false);
+
+        // Act e Assert
+        UsuarioNotFoundException exception = assertThrows(
+                UsuarioNotFoundException.class,
+                () -> vendaService.listarVendasPorUsuario(
+                        usuarioId,
+                        pageable
+                )
+        );
+
+        assertEquals(
+                "Usuário com o id: 999 não encontrado.",
+                exception.getMessage()
+        );
+
+        verify(usuarioRepository)
+                .existsById(usuarioId);
+
+        verifyNoMoreInteractions(usuarioRepository);
+
+        verifyNoInteractions(
+                vendaRepository,
                 produtoRepository,
                 movimentacaoEstoqueService
         );

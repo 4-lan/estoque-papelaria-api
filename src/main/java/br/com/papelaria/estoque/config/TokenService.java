@@ -25,6 +25,7 @@ public class TokenService {
                 .withClaim("userId", usuario.getId())
                 .withClaim("name", usuario.getNome())
                 .withClaim("username", usuario.getUsername())
+                .withClaim("perfil", usuario.getPerfil().name())
                 .withClaim("versaoToken", usuario.getVersaoToken())
                 .withExpiresAt(Instant.now().plusSeconds(86400))
                 .withIssuedAt(Instant.now())

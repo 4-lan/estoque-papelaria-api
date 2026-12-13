@@ -2,6 +2,7 @@ package br.com.papelaria.estoque.service;
 
 import br.com.papelaria.estoque.dto.request.ProdutoRequestDto;
 import br.com.papelaria.estoque.dto.response.EstoqueResumoResponseDto;
+import br.com.papelaria.estoque.dto.response.ProdutoAdminResponseDto;
 import br.com.papelaria.estoque.dto.response.ProdutoResponseDto;
 import br.com.papelaria.estoque.dto.update.ProdutoUpdateDto;
 import br.com.papelaria.estoque.entity.Categoria;
@@ -23,6 +24,34 @@ public class ProdutoService {
 
     private final ProdutoRepository produtoRepository;
     private final CategoriaRepository categoriaRepository;
+
+    private ProdutoAdminResponseDto converterParaAdminResponse(Produto produto) {
+
+        return new ProdutoAdminResponseDto(
+                produto.getId(),
+                produto.getNome(),
+                produto.getDescricao(),
+                produto.getCodigo(),
+                produto.getPrecoCusto(),
+                produto.getPrecoVenda(),
+                produto.getQuantidadeEstoque(),
+                produto.getEstoqueMinimo(),
+                produto.getAtivo(),
+                produto.getCategoria().getId(),
+                produto.getCategoria().getNome()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public ProdutoAdminResponseDto buscarProdutoAdminPorId(Long id) {
+
+        Produto produto = produtoRepository.findById(id)
+                .orElseThrow(() -> new ProdutoNotFoundException(
+                        "Produto com o id: " + id + " não encontrado."
+                ));
+
+        return converterParaAdminResponse(produto);
+    }
 
     private ProdutoResponseDto converterParaResponse(Produto produto) {
         return new ProdutoResponseDto(

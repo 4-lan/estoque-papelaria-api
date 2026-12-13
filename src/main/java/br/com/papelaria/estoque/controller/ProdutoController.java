@@ -2,6 +2,7 @@ package br.com.papelaria.estoque.controller;
 
 import br.com.papelaria.estoque.dto.request.ProdutoRequestDto;
 import br.com.papelaria.estoque.dto.response.EstoqueResumoResponseDto;
+import br.com.papelaria.estoque.dto.response.ProdutoAdminResponseDto;
 import br.com.papelaria.estoque.dto.response.ProdutoResponseDto;
 import br.com.papelaria.estoque.dto.update.ProdutoUpdateDto;
 import br.com.papelaria.estoque.service.ProdutoService;
@@ -85,5 +86,15 @@ public class ProdutoController {
     public ResponseEntity<Void> desativarProduto(@PathVariable Long id) {
         produtoService.desativarProduto(id);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{id}/admin")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ProdutoAdminResponseDto> buscarProdutoAdminPorId(
+            @PathVariable Long id) {
+
+        return ResponseEntity.ok(
+                produtoService.buscarProdutoAdminPorId(id)
+        );
     }
 }

@@ -27,3 +27,5 @@ app:
 estoque:
   security:
     secret: ${JWT_SECRET}
+  cors:
+    allowed_origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}
