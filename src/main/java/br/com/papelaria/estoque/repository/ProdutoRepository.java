@@ -13,6 +13,8 @@ import java.util.Optional;
 
 public interface ProdutoRepository extends JpaRepository<Produto, Long> {
 
+    boolean existsByCategoriaId(Long categoriaId);
+
     @Query("""
             SELECT p FROM Produto p
             WHERE p.ativo = true
