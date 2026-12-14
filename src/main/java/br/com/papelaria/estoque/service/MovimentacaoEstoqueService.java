@@ -74,9 +74,21 @@ public class MovimentacaoEstoqueService {
 
         if (dto.tipoMovimentacao() == TipoMovimentacao.ENTRADA) {
 
-            produto.setQuantidadeEstoque(
-                    produto.getQuantidadeEstoque() + dto.quantidade()
-            );
+            try {
+
+                produto.setQuantidadeEstoque(
+                        Math.addExact(
+                                produto.getQuantidadeEstoque(),
+                                dto.quantidade()
+                        )
+                );
+
+            } catch (ArithmeticException ex) {
+
+                throw new IllegalArgumentException(
+                        "A entrada excede o limite de estoque permitido."
+                );
+            }
 
         } else if (dto.tipoMovimentacao() == TipoMovimentacao.SAIDA) {
 
