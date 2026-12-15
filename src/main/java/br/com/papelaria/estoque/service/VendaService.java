@@ -17,9 +17,11 @@ import br.com.papelaria.estoque.exception.VendaNotFoundException;
 import br.com.papelaria.estoque.repository.ProdutoRepository;
 import br.com.papelaria.estoque.repository.UsuarioRepository;
 import br.com.papelaria.estoque.repository.VendaRepository;
+import br.com.papelaria.estoque.repository.specification.VendaSpecification;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
@@ -439,6 +441,60 @@ public class VendaService {
     @Transactional(readOnly = true)
     public Page<VendaResponseDto> listarVendas(Pageable pageable) {
         return vendaRepository.findAll(pageable)
+                .map(this::converterParaResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<VendaResponseDto> listarVendasComFiltros(
+            LocalDate dataInicial,
+            LocalDate dataFinal,
+            Long usuarioId,
+            StatusVenda status,
+            Pageable pageable
+    ) {
+
+        if (dataInicial != null
+                && dataFinal != null
+                && dataInicial.isAfter(dataFinal)) {
+
+            throw new IllegalArgumentException(
+                    "A data inicial não pode ser posterior à data final."
+            );
+        }
+
+        if (usuarioId != null) {
+
+            if (usuarioId <= 0) {
+                throw new IllegalArgumentException(
+                        "O ID do usuário deve ser maior que zero."
+                );
+            }
+
+            if (!usuarioRepository.existsById(usuarioId)) {
+                throw new UsuarioNotFoundException(
+                        "Usuário com o id: "
+                                + usuarioId
+                                + " não encontrado."
+                );
+            }
+        }
+
+        LocalDateTime inicio = dataInicial != null
+                ? dataInicial.atStartOfDay()
+                : null;
+
+        LocalDateTime fim = dataFinal != null
+                ? dataFinal.plusDays(1).atStartOfDay()
+                : null;
+
+        Specification<Venda> specification =
+                VendaSpecification.comDataInicial(inicio)
+                        .and(VendaSpecification.comDataFinal(fim))
+                        .and(VendaSpecification.comUsuario(usuarioId))
+                        .and(VendaSpecification.comStatus(status));
+
+        return vendaRepository
+                .findAll(specification, pageable)
                 .map(this::converterParaResponse);
     }
 

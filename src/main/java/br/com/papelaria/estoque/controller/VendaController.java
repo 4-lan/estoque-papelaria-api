@@ -5,6 +5,7 @@ import br.com.papelaria.estoque.dto.request.CancelamentoVendaRequestDto;
 import br.com.papelaria.estoque.dto.request.VendaRequestDto;
 import br.com.papelaria.estoque.dto.response.ResumoVendasResponseDto;
 import br.com.papelaria.estoque.dto.response.VendaResponseDto;
+import br.com.papelaria.estoque.entity.enums.StatusVenda;
 import br.com.papelaria.estoque.service.ResumoVendaService;
 import br.com.papelaria.estoque.service.VendaService;
 import jakarta.validation.Valid;
@@ -49,13 +50,37 @@ public class VendaController {
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Page<VendaResponseDto>> listarVendas(
+
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+            LocalDate dataInicial,
+
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+            LocalDate dataFinal,
+
+            @RequestParam(required = false)
+            Long usuarioId,
+
+            @RequestParam(required = false)
+            StatusVenda status,
+
             @PageableDefault(
                     size = 10,
                     sort = {"dataHora", "id"},
                     direction = Sort.Direction.DESC
             ) Pageable pageable
     ) {
-        return ResponseEntity.ok(vendaService.listarVendas(pageable));
+
+        return ResponseEntity.ok(
+                vendaService.listarVendasComFiltros(
+                        dataInicial,
+                        dataFinal,
+                        usuarioId,
+                        status,
+                        pageable
+                )
+        );
     }
 
     @GetMapping("/periodo")

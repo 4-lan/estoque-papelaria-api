@@ -21,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.springframework.data.domain.*;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.core.Authentication;
@@ -2654,6 +2655,355 @@ class VendaServiceTest {
 
         verifyNoInteractions(
                 vendaRepository,
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveListarVendasComFiltrosNaoInformados() {
+
+        // Arrange
+        Pageable pageable = PageRequest.of(
+                0, 10,
+                Sort.by(Sort.Direction.DESC, "dataHora", "id")
+        );
+
+        Venda venda = criarVendaParaConsulta(
+                1L,
+                2L,
+                LocalDateTime.of(2026, 12, 15, 10, 0),
+                StatusVenda.CONCLUIDA
+        );
+
+        when(vendaRepository.findAll(
+                any(Specification.class),
+                eq(pageable)
+        )).thenReturn(
+                new PageImpl<>(List.of(venda), pageable, 1)
+        );
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendasComFiltros(
+                        null, null, null, null, pageable
+                );
+
+        // Assert
+        assertNotNull(resultado);
+        assertEquals(1L, resultado.getTotalElements());
+        assertEquals(1, resultado.getContent().size());
+        assertEquals(1L, resultado.getContent().get(0).id());
+        assertEquals(pageable.getSort(), resultado.getSort());
+
+        verify(vendaRepository).findAll(
+                any(Specification.class),
+                eq(pageable)
+        );
+
+        verifyNoInteractions(
+                usuarioRepository,
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+
+        verifyNoMoreInteractions(vendaRepository);
+    }
+
+    @Test
+    void deveListarVendasComTodosOsFiltrosCombinados() {
+
+        // Arrange
+        LocalDate dataInicial = LocalDate.of(2026, 12, 14);
+        LocalDate dataFinal = LocalDate.of(2026, 12, 15);
+
+        Long usuarioId = 2L;
+
+        Pageable pageable = PageRequest.of(
+                0, 2,
+                Sort.by(Sort.Direction.DESC, "dataHora", "id")
+        );
+
+        Venda venda1 = criarVendaParaConsulta(
+                1L,
+                usuarioId,
+                LocalDateTime.of(2026, 12, 14, 10, 0),
+                StatusVenda.CONCLUIDA
+        );
+
+        Venda venda2 = criarVendaParaConsulta(
+                2L,
+                usuarioId,
+                LocalDateTime.of(2026, 12, 15, 15, 0),
+                StatusVenda.CONCLUIDA
+        );
+
+        when(usuarioRepository.existsById(usuarioId))
+                .thenReturn(true);
+
+        when(vendaRepository.findAll(
+                any(Specification.class),
+                eq(pageable)
+        )).thenReturn(
+                new PageImpl<>(
+                        List.of(venda2, venda1),
+                        pageable,
+                        5
+                )
+        );
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendasComFiltros(
+                        dataInicial,
+                        dataFinal,
+                        usuarioId,
+                        StatusVenda.CONCLUIDA,
+                        pageable
+                );
+
+        // Assert
+        assertNotNull(resultado);
+        assertEquals(5L, resultado.getTotalElements());
+        assertEquals(3, resultado.getTotalPages());
+        assertEquals(2, resultado.getNumberOfElements());
+
+        assertTrue(resultado.isFirst());
+        assertFalse(resultado.isLast());
+        assertTrue(resultado.hasNext());
+
+        assertEquals(pageable.getSort(), resultado.getSort());
+
+        assertEquals(2L, resultado.getContent().get(0).id());
+        assertEquals(1L, resultado.getContent().get(1).id());
+
+        assertTrue(resultado.getContent().stream()
+                .allMatch(venda ->
+                        venda.usuarioId().equals(usuarioId)
+                                && venda.status() == StatusVenda.CONCLUIDA
+                ));
+
+        verify(usuarioRepository).existsById(usuarioId);
+
+        verify(vendaRepository).findAll(
+                any(Specification.class),
+                eq(pageable)
+        );
+
+        verifyNoMoreInteractions(
+                usuarioRepository,
+                vendaRepository
+        );
+
+        verifyNoInteractions(
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveRetornarPaginaVaziaQuandoFiltrosNaoEncontraremVendas() {
+
+        // Arrange
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(vendaRepository.findAll(
+                any(Specification.class),
+                eq(pageable)
+        )).thenReturn(Page.empty(pageable));
+
+        // Act
+        Page<VendaResponseDto> resultado =
+                vendaService.listarVendasComFiltros(
+                        LocalDate.of(2026, 12, 16),
+                        LocalDate.of(2026, 12, 16),
+                        null,
+                        StatusVenda.CANCELADA,
+                        pageable
+                );
+
+        // Assert
+        assertNotNull(resultado);
+        assertTrue(resultado.isEmpty());
+        assertEquals(0L, resultado.getTotalElements());
+        assertEquals(0, resultado.getTotalPages());
+        assertEquals(0, resultado.getNumberOfElements());
+        assertEquals(10, resultado.getSize());
+
+        verify(vendaRepository).findAll(
+                any(Specification.class),
+                eq(pageable)
+        );
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                usuarioRepository,
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaComFiltrosDeDatasInvertidas() {
+
+        // Arrange
+        Pageable pageable = PageRequest.of(0, 10);
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.listarVendasComFiltros(
+                        LocalDate.of(2026, 12, 15),
+                        LocalDate.of(2026, 12, 14),
+                        null,
+                        null,
+                        pageable
+                )
+        );
+
+        assertEquals(
+                "A data inicial não pode ser posterior à data final.",
+                exception.getMessage()
+        );
+
+        verifyNoInteractions(
+                vendaRepository,
+                usuarioRepository,
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaComFiltroDeUsuarioIdZero() {
+
+        // Arrange
+        Pageable pageable = PageRequest.of(0, 10);
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.listarVendasComFiltros(
+                        null, null, 0L, null, pageable
+                )
+        );
+
+        assertEquals(
+                "O ID do usuário deve ser maior que zero.",
+                exception.getMessage()
+        );
+
+        verifyNoInteractions(
+                vendaRepository,
+                usuarioRepository,
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaComFiltroDeUsuarioIdNegativo() {
+
+        // Arrange
+        Pageable pageable = PageRequest.of(0, 10);
+
+        // Act e Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> vendaService.listarVendasComFiltros(
+                        null, null, -1L, null, pageable
+                )
+        );
+
+        assertEquals(
+                "O ID do usuário deve ser maior que zero.",
+                exception.getMessage()
+        );
+
+        verifyNoInteractions(
+                vendaRepository,
+                usuarioRepository,
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void deveImpedirConsultaComFiltroDeUsuarioInexistente() {
+
+        // Arrange
+        Long usuarioId = 999L;
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(usuarioRepository.existsById(usuarioId))
+                .thenReturn(false);
+
+        // Act e Assert
+        UsuarioNotFoundException exception = assertThrows(
+                UsuarioNotFoundException.class,
+                () -> vendaService.listarVendasComFiltros(
+                        null, null, usuarioId, null, pageable
+                )
+        );
+
+        assertEquals(
+                "Usuário com o id: 999 não encontrado.",
+                exception.getMessage()
+        );
+
+        verify(usuarioRepository).existsById(usuarioId);
+
+        verifyNoMoreInteractions(usuarioRepository);
+
+        verifyNoInteractions(
+                vendaRepository,
+                produtoRepository,
+                movimentacaoEstoqueService
+        );
+    }
+
+    @Test
+    void devePermitirConsultaComApenasUmaDasDatas() {
+
+        // Arrange
+        LocalDate data = LocalDate.of(2026, 12, 15);
+
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(vendaRepository.findAll(
+                any(Specification.class),
+                eq(pageable)
+        )).thenReturn(Page.empty(pageable));
+
+        // Act
+        Page<VendaResponseDto> resultadoDataInicial =
+                vendaService.listarVendasComFiltros(
+                        data, null, null, null, pageable
+                );
+
+        Page<VendaResponseDto> resultadoDataFinal =
+                vendaService.listarVendasComFiltros(
+                        null, data, null, null, pageable
+                );
+
+        // Assert
+        assertNotNull(resultadoDataInicial);
+        assertNotNull(resultadoDataFinal);
+
+        assertTrue(resultadoDataInicial.isEmpty());
+        assertTrue(resultadoDataFinal.isEmpty());
+
+        verify(vendaRepository, times(2)).findAll(
+                any(Specification.class),
+                eq(pageable)
+        );
+
+        verifyNoMoreInteractions(vendaRepository);
+
+        verifyNoInteractions(
+                usuarioRepository,
                 produtoRepository,
                 movimentacaoEstoqueService
         );
