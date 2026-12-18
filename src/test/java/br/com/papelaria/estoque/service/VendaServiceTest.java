@@ -3,12 +3,14 @@ package br.com.papelaria.estoque.service;
 import br.com.papelaria.estoque.config.UsuarioDetails;
 import br.com.papelaria.estoque.dto.request.*;
 import br.com.papelaria.estoque.dto.response.VendaResponseDto;
+import br.com.papelaria.estoque.dto.response.VendaRegistroResultadoDto;
 import br.com.papelaria.estoque.entity.*;
 import br.com.papelaria.estoque.entity.enums.*;
 import br.com.papelaria.estoque.exception.*;
 import br.com.papelaria.estoque.repository.ProdutoRepository;
 import br.com.papelaria.estoque.repository.UsuarioRepository;
 import br.com.papelaria.estoque.repository.VendaRepository;
+import br.com.papelaria.estoque.repository.VendaIdempotenciaRepository;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -32,12 +34,22 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class VendaServiceTest {
+
+    private static final String CHAVE_IDEMPOTENCIA =
+            "550e8400-e29b-41d4-a716-446655440000";
+
+    private static final UUID CHAVE_IDEMPOTENCIA_UUID =
+            UUID.fromString(CHAVE_IDEMPOTENCIA);
+
+    @Mock
+    private VendaIdempotenciaRepository vendaIdempotenciaRepository;
 
     @Mock
     private VendaRepository vendaRepository;
@@ -78,7 +90,7 @@ class VendaServiceTest {
         AuthenticationCredentialsNotFoundException exception =
                 assertThrows(
                         AuthenticationCredentialsNotFoundException.class,
-                        () -> vendaService.registrarVenda(request)
+                        () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
                 );
 
         assertEquals(
@@ -87,6 +99,7 @@ class VendaServiceTest {
         );
 
         verifyNoInteractions(
+                vendaIdempotenciaRepository,
                 vendaRepository,
                 produtoRepository,
                 usuarioRepository,
@@ -244,8 +257,13 @@ class VendaServiceTest {
                 });
 
         // Act
-        VendaResponseDto resultado =
-                vendaService.registrarVenda(request);
+        VendaRegistroResultadoDto registro =
+                vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA);
+
+        assertTrue(registro.novaVenda());
+        verify(vendaIdempotenciaRepository).bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository).findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        VendaResponseDto resultado = registro.venda();
 
         // Assert
         assertEquals(1L, resultado.id());
@@ -367,8 +385,13 @@ class VendaServiceTest {
                 });
 
         // Act
-        VendaResponseDto resultado =
-                vendaService.registrarVenda(request);
+        VendaRegistroResultadoDto registro =
+                vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA);
+
+        assertTrue(registro.novaVenda());
+        verify(vendaIdempotenciaRepository).bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository).findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        VendaResponseDto resultado = registro.venda();
 
         // Assert
         assertNotNull(resultado);
@@ -465,7 +488,7 @@ class VendaServiceTest {
         // Act e Assert
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertEquals(
@@ -478,10 +501,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(1L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
     }
     @Test
     void deveLancarExcecaoQuandoProdutoEstiverInativo() {
@@ -517,7 +543,7 @@ class VendaServiceTest {
         // Act e Assert
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertTrue(exception.getMessage().contains("inativo"));
@@ -525,10 +551,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(1L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
 
         assertEquals(20, produto.getQuantidadeEstoque());
     }
@@ -558,7 +587,7 @@ class VendaServiceTest {
         // Act e Assert
         ProdutoNotFoundException exception = assertThrows(
                 ProdutoNotFoundException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertTrue(exception.getMessage().contains("999"));
@@ -566,10 +595,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(999L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
     }
 
     @Test
@@ -606,7 +638,7 @@ class VendaServiceTest {
         // Act e Assert
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertNotNull(exception.getMessage());
@@ -614,10 +646,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(1L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
 
         assertEquals(20, produto.getQuantidadeEstoque());
     }
@@ -656,7 +691,7 @@ class VendaServiceTest {
         // Act e Assert
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertNotNull(exception.getMessage());
@@ -664,10 +699,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(1L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
 
         assertEquals(20, produto.getQuantidadeEstoque());
     }
@@ -711,8 +749,13 @@ class VendaServiceTest {
                 });
 
         // Act
-        VendaResponseDto resultado =
-                vendaService.registrarVenda(request);
+        VendaRegistroResultadoDto registro =
+                vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA);
+
+        assertTrue(registro.novaVenda());
+        verify(vendaIdempotenciaRepository).bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository).findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        VendaResponseDto resultado = registro.venda();
 
         // Assert
         assertEquals(
@@ -820,8 +863,13 @@ class VendaServiceTest {
                 });
 
         // Act
-        VendaResponseDto resultado =
-                vendaService.registrarVenda(request);
+        VendaRegistroResultadoDto registro =
+                vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA);
+
+        assertTrue(registro.novaVenda());
+        verify(vendaIdempotenciaRepository).bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository).findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        VendaResponseDto resultado = registro.venda();
 
         // Assert
         assertEquals(
@@ -933,7 +981,7 @@ class VendaServiceTest {
         // Act e Assert
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertNotNull(exception.getMessage());
@@ -941,10 +989,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(1L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
 
         assertEquals(20, produto.getQuantidadeEstoque());
     }
@@ -988,8 +1039,13 @@ class VendaServiceTest {
                 });
 
         // Act
-        VendaResponseDto resultado =
-                vendaService.registrarVenda(request);
+        VendaRegistroResultadoDto registro =
+                vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA);
+
+        assertTrue(registro.novaVenda());
+        verify(vendaIdempotenciaRepository).bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository).findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        VendaResponseDto resultado = registro.venda();
 
         // Assert
         assertEquals(
@@ -1086,15 +1142,18 @@ class VendaServiceTest {
         // Act e Assert
         AccessDeniedException exception = assertThrows(
                 AccessDeniedException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertNotNull(exception.getMessage());
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
 
         assertEquals(20, produto.getQuantidadeEstoque());
     }
@@ -1133,7 +1192,7 @@ class VendaServiceTest {
         // Act e Assert
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertTrue(
@@ -1145,10 +1204,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(1L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
 
         assertEquals(20, produto.getQuantidadeEstoque());
     }
@@ -1187,7 +1249,7 @@ class VendaServiceTest {
         // Act e Assert
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> vendaService.registrarVenda(request)
+                () -> vendaService.registrarVenda(request, CHAVE_IDEMPOTENCIA)
         );
 
         assertTrue(
@@ -1199,10 +1261,13 @@ class VendaServiceTest {
         verify(produtoRepository, times(1))
                 .findByIdForUpdate(1L);
 
-        verifyNoInteractions(
-                vendaRepository,
-                movimentacaoEstoqueService
-        );
+        verify(vendaIdempotenciaRepository)
+                .bloquearChave(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository)
+                .findByChaveIdempotencia(CHAVE_IDEMPOTENCIA_UUID);
+        verify(vendaRepository, never()).save(any(Venda.class));
+        verifyNoMoreInteractions(vendaRepository);
+        verifyNoInteractions(movimentacaoEstoqueService);
 
         assertEquals(20, produto.getQuantidadeEstoque());
     }

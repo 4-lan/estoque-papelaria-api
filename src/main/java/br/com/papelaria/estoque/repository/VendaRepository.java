@@ -15,15 +15,23 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface VendaRepository extends JpaRepository<Venda, Long>,
         JpaSpecificationExecutor<Venda> {
+
+    Optional<Venda> findByChaveIdempotencia(
+            UUID chaveIdempotencia
+    );
 
     List<Venda> findByUsuarioId(Long usuarioId);
 
     List<Venda> findByStatus(StatusVenda status);
 
-    List<Venda> findByDataHoraBetween(LocalDateTime inicio, LocalDateTime fim);
+    List<Venda> findByDataHoraBetween(
+            LocalDateTime inicio,
+            LocalDateTime fim
+    );
 
     Page<Venda> findByDataHoraGreaterThanEqualAndDataHoraLessThan(
             LocalDateTime inicio,
@@ -31,11 +39,16 @@ public interface VendaRepository extends JpaRepository<Venda, Long>,
             Pageable pageable
     );
 
-    Page<Venda> findByUsuarioId(Long usuarioId, Pageable pageable);
+    Page<Venda> findByUsuarioId(
+            Long usuarioId,
+            Pageable pageable
+    );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT v FROM Venda v WHERE v.id = :id")
-    Optional<Venda> findByIdForUpdate(@Param("id") Long id);
+    Optional<Venda> findByIdForUpdate(
+            @Param("id") Long id
+    );
 
     @Query("""
         SELECT

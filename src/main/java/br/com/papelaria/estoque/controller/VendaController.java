@@ -1,9 +1,9 @@
 package br.com.papelaria.estoque.controller;
 
-
 import br.com.papelaria.estoque.dto.request.CancelamentoVendaRequestDto;
 import br.com.papelaria.estoque.dto.request.VendaRequestDto;
 import br.com.papelaria.estoque.dto.response.ResumoVendasResponseDto;
+import br.com.papelaria.estoque.dto.response.VendaRegistroResultadoDto;
 import br.com.papelaria.estoque.dto.response.VendaResponseDto;
 import br.com.papelaria.estoque.entity.enums.StatusVenda;
 import br.com.papelaria.estoque.service.ResumoVendaService;
@@ -33,10 +33,28 @@ public class VendaController {
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO')")
     public ResponseEntity<VendaResponseDto> registrarVenda(
-            @RequestBody @Valid VendaRequestDto dto) {
 
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(vendaService.registrarVenda(dto));
+            @RequestHeader("Idempotency-Key")
+            String chaveIdempotencia,
+
+            @RequestBody @Valid
+            VendaRequestDto dto
+
+    ) {
+
+        VendaRegistroResultadoDto resultado =
+                vendaService.registrarVenda(
+                        dto,
+                        chaveIdempotencia
+                );
+
+        HttpStatus status = resultado.novaVenda()
+                ? HttpStatus.CREATED
+                : HttpStatus.OK;
+
+        return ResponseEntity
+                .status(status)
+                .body(resultado.venda());
     }
 
     @GetMapping("/{id}")
@@ -44,7 +62,10 @@ public class VendaController {
     public ResponseEntity<VendaResponseDto> buscarVendaPorId(
             @PathVariable Long id
     ) {
-        return ResponseEntity.ok(vendaService.buscarVendaPorId(id));
+
+        return ResponseEntity.ok(
+                vendaService.buscarVendaPorId(id)
+        );
     }
 
     @GetMapping
@@ -86,6 +107,7 @@ public class VendaController {
     @GetMapping("/periodo")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Page<VendaResponseDto>> listarVendasPorPeriodo(
+
             @RequestParam
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             LocalDate dataInicial,
@@ -100,9 +122,12 @@ public class VendaController {
                     direction = Sort.Direction.DESC
             ) Pageable pageable
     ) {
+
         return ResponseEntity.ok(
                 vendaService.listarVendasPorPeriodo(
-                        dataInicial, dataFinal, pageable
+                        dataInicial,
+                        dataFinal,
+                        pageable
                 )
         );
     }
@@ -110,6 +135,7 @@ public class VendaController {
     @GetMapping("/usuario/{usuarioId}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Page<VendaResponseDto>> listarVendasPorUsuario(
+
             @PathVariable Long usuarioId,
 
             @PageableDefault(
@@ -118,16 +144,24 @@ public class VendaController {
                     direction = Sort.Direction.DESC
             ) Pageable pageable
     ) {
+
         return ResponseEntity.ok(
-                vendaService.listarVendasPorUsuario(usuarioId, pageable)
+                vendaService.listarVendasPorUsuario(
+                        usuarioId,
+                        pageable
+                )
         );
     }
 
     @PatchMapping("/{id}/cancelar")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<VendaResponseDto> cancelarVenda(
+
             @PathVariable Long id,
-            @RequestBody @Valid CancelamentoVendaRequestDto dto) {
+
+            @RequestBody @Valid
+            CancelamentoVendaRequestDto dto
+    ) {
 
         return ResponseEntity.ok(
                 vendaService.cancelarVenda(id, dto)
@@ -137,6 +171,7 @@ public class VendaController {
     @GetMapping("/resumo")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ResumoVendasResponseDto> buscarResumoFinanceiro(
+
             @RequestParam
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             LocalDate dataInicial,
@@ -145,6 +180,7 @@ public class VendaController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             LocalDate dataFinal
     ) {
+
         return ResponseEntity.ok(
                 resumoVendaService.buscarResumoFinanceiro(
                         dataInicial,

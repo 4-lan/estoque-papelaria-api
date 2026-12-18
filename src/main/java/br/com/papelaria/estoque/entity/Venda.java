@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Entity
 @Table(name = "tb_vendas")
@@ -25,6 +26,20 @@ public class Venda {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "usuario_id", nullable = false)
     private Usuario usuario;
+
+    @Column(
+            name = "chave_idempotencia",
+            unique = true,
+            updatable = false
+    )
+    private UUID chaveIdempotencia;
+
+    @Column(
+            name = "hash_requisicao",
+            length = 64,
+            updatable = false
+    )
+    private String hashRequisicao;
 
     @Column(nullable = false)
     private LocalDateTime dataHora;

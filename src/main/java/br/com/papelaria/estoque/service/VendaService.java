@@ -1,23 +1,26 @@
-
 package br.com.papelaria.estoque.service;
 
 import br.com.papelaria.estoque.config.UsuarioDetails;
 import br.com.papelaria.estoque.dto.request.*;
 import br.com.papelaria.estoque.dto.response.ItemVendaResponseDto;
 import br.com.papelaria.estoque.dto.response.PagamentoVendaResponseDto;
+import br.com.papelaria.estoque.dto.response.VendaRegistroResultadoDto;
 import br.com.papelaria.estoque.dto.response.VendaResponseDto;
 import br.com.papelaria.estoque.entity.*;
 import br.com.papelaria.estoque.entity.enums.FormaPagamento;
 import br.com.papelaria.estoque.entity.enums.PerfilUsuario;
 import br.com.papelaria.estoque.entity.enums.StatusVenda;
 import br.com.papelaria.estoque.entity.enums.TipoMovimentacao;
+import br.com.papelaria.estoque.exception.ConflictException;
 import br.com.papelaria.estoque.exception.ProdutoNotFoundException;
 import br.com.papelaria.estoque.exception.UsuarioNotFoundException;
 import br.com.papelaria.estoque.exception.VendaNotFoundException;
 import br.com.papelaria.estoque.repository.ProdutoRepository;
 import br.com.papelaria.estoque.repository.UsuarioRepository;
+import br.com.papelaria.estoque.repository.VendaIdempotenciaRepository;
 import br.com.papelaria.estoque.repository.VendaRepository;
 import br.com.papelaria.estoque.repository.specification.VendaSpecification;
+import br.com.papelaria.estoque.util.VendaIdempotenciaUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -28,6 +31,7 @@ import org.springframework.security.authentication.AuthenticationCredentialsNotF
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -46,6 +50,7 @@ public class VendaService {
     private final ProdutoRepository produtoRepository;
     private final UsuarioRepository usuarioRepository;
     private final MovimentacaoEstoqueService movimentacaoEstoqueService;
+    private final VendaIdempotenciaRepository vendaIdempotenciaRepository;
 
     private Usuario buscarUsuarioAutenticado() {
 
@@ -68,6 +73,36 @@ public class VendaService {
                 .orElseThrow(() -> new UsuarioNotFoundException(
                         "Usuário autenticado não encontrado."
                 ));
+    }
+
+    private VendaRegistroResultadoDto recuperarVendaIdempotente(
+            Venda venda,
+            Usuario usuario,
+            String hashRequisicao
+    ) {
+
+        if (!Objects.equals(
+                venda.getUsuario().getId(),
+                usuario.getId()
+        )) {
+            throw new ConflictException(
+                    "A chave de idempotência já está em utilização."
+            );
+        }
+
+        if (!Objects.equals(
+                venda.getHashRequisicao(),
+                hashRequisicao
+        )) {
+            throw new ConflictException(
+                    "A chave de idempotência já foi utilizada "
+                            + "com dados diferentes."
+            );
+        }
+
+        return VendaRegistroResultadoDto.recuperada(
+                converterParaResponse(venda)
+        );
     }
 
     private Map<Long, Integer> agruparItens(
@@ -509,10 +544,36 @@ public class VendaService {
         return converterParaResponse(venda);
     }
 
-    @Transactional
-    public VendaResponseDto registrarVenda(VendaRequestDto vendaRequestDto) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO')")
+    public VendaRegistroResultadoDto registrarVenda(
+            VendaRequestDto vendaRequestDto,
+            String chaveIdempotencia
+    ) {
 
         Usuario usuario = buscarUsuarioAutenticado();
+
+        UUID chave = VendaIdempotenciaUtils.validarChave(
+                chaveIdempotencia
+        );
+
+        String hashRequisicao =
+                VendaIdempotenciaUtils.calcularHash(
+                        vendaRequestDto
+                );
+
+        vendaIdempotenciaRepository.bloquearChave(chave);
+
+        Optional<Venda> vendaExistente =
+                vendaRepository.findByChaveIdempotencia(chave);
+
+        if (vendaExistente.isPresent()) {
+            return recuperarVendaIdempotente(
+                    vendaExistente.get(),
+                    usuario,
+                    hashRequisicao
+            );
+        }
 
         Map<Long, Integer> itensAgrupados =
                 agruparItens(vendaRequestDto.itens());
@@ -524,6 +585,8 @@ public class VendaService {
                 .usuario(usuario)
                 .dataHora(LocalDateTime.now())
                 .status(StatusVenda.CONCLUIDA)
+                .chaveIdempotencia(chave)
+                .hashRequisicao(hashRequisicao)
                 .build();
 
         List<ItemVenda> itensVenda =
@@ -576,7 +639,9 @@ public class VendaService {
 
         baixarEstoque(vendaSalva);
 
-        return converterParaResponse(vendaSalva);
+        return VendaRegistroResultadoDto.criada(
+                converterParaResponse(vendaSalva)
+        );
     }
 
     @Transactional
