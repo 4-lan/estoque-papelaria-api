@@ -1,3 +1,11 @@
+
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
 spring:
   datasource:
     url: ${DB_URL}
@@ -8,10 +16,10 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
-    show-sql: true
+    show-sql: ${SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        format_sql: ${SHOW_SQL:false}
 
   flyway:
     enabled: true
@@ -27,5 +35,6 @@ app:
 estoque:
   security:
     secret: ${JWT_SECRET}
+
   cors:
-    allowed_origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}
+    allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}

@@ -40,7 +40,8 @@ public class CorsConfig {
                 List.of(
                         "Authorization",
                         "Content-Type",
-                        "Accept"
+                        "Accept",
+                        "Idempotency-Key"
                 )
         );
 
